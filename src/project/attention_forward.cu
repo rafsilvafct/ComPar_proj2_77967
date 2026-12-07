@@ -16,6 +16,42 @@
 
 __global__ static void attention_forward_kernel(float* out, const float* q, const float* k,
                                            const float* v, int B, int T, int NH, int HS) {
+    int index = blockIdx.x * blockDim.x + threadIdx.x;
+    if (index < B * NH * T) {
+        int t = index % T;
+        int h = (index / T) % NH;
+        int b = index / (T * NH);
+
+        int C = NH * HS;
+        float scale = 1.0f / std::sqrt(static_cast<float>(HS));
+        const float* qt = q + (static_cast<std::size_t>(b) * T + t) * C + static_cast<std::size_t>(h) * HS;
+        float scores[MAX_T];
+
+        float maxv = -1e30f;
+        for (int t2 = 0; t2 <= t; t2++) {
+            const float* kt2 = k + (static_cast<std::size_t>(b) * T + t2) * C + static_cast<std::size_t>(h) * HS;
+            float dot = 0.0f;
+            for (int s = 0; s < HS; s++) dot += qt[s] * kt2[s];
+            dot *= scale;
+            scores[t2] = dot;
+            if (dot > maxv) maxv = dot;
+        }
+        float sum = 0.0f;
+        for (int t2 = 0; t2 <= t; t2++) {
+            float e = std::exp(scores[t2] - maxv);
+            scores[t2] = e;
+            sum += e;
+        }
+        for (int t2 = 0; t2 <= t; t2++) scores[t2] /= sum;
+
+        float* ot = out + (static_cast<std::size_t>(b) * T + t) * C + static_cast<std::size_t>(h) * HS;
+        for (int s = 0; s < HS; s++) ot[s] = 0.0f;
+        for (int t2 = 0; t2 <= t; t2++) {
+            const float* vt2 = v + (static_cast<std::size_t>(b) * T + t2) * C + static_cast<std::size_t>(h) * HS;
+            float w = scores[t2];
+            for (int s = 0; s < HS; s++) ot[s] += w * vt2[s];
+        }
+    }
 }
 
 
