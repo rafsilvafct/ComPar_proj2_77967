@@ -112,8 +112,8 @@ static void free_host_params(const Params &h) {
 // Intermediate device buffers of the GPU forward pass.
 namespace {
 struct GpuBuffers {
-    float *ln1_out, *qkv, *q, *k, *v, *attn_out, *attn_proj_out;
-    float *resid1, *ln2_out, *ffn1_out, *gelu_out, *ffn2_out, *resid2;
+    float *ln1_out, *qkv, *q, *k, *v, *attn_proj_out;
+    float *resid1, *ffn1_out, *gelu_out;
 };
 
 struct StreamAndEvents {
@@ -131,20 +131,16 @@ static GpuBuffers make_gpu_buffers() {
         device_alloc(ROWS * C),
         device_alloc(ROWS * C),
         device_alloc(ROWS * C),
-        device_alloc(ROWS * C),
-        device_alloc(ROWS * C),
         device_alloc(ROWS * FFN),
         device_alloc(ROWS * FFN),
-        device_alloc(ROWS * C),
-        device_alloc(ROWS * C)
     };
     return b;
 }
 
 static void free_gpu_buffers(const GpuBuffers &b) {
     float *all[] = {
-        b.ln1_out, b.qkv, b.q, b.k, b.v, b.attn_out, b.attn_proj_out,
-        b.resid1, b.ln2_out, b.ffn1_out, b.gelu_out, b.ffn2_out, b.resid2
+        b.ln1_out, b.qkv, b.q, b.k, b.v, b.attn_proj_out,
+        b.resid1, b.ffn1_out, b.gelu_out
     };
     for (float *p: all) CUDA_CHECK(cudaFree(p));
 }
@@ -195,14 +191,14 @@ static void gpu_forward(int version, cublasHandle_t cublas, const Params &d, con
     CUDA_CHECK(cudaStreamWaitEvent(sae.k_stream, sae.k_event));
     CUDA_CHECK(cudaStreamWaitEvent(sae.v_stream, sae.v_event));
 
-    attention_forward(version, b.attn_out, b.q, b.k, b.v, B, T, NH, HS);
-    linear_forward_cublas(cublas, b.attn_proj_out, b.attn_out, d.attn_proj_w, ROWS, C, C);
-    residual_forward(version, b.resid1, d.x, b.attn_proj_out, ROWS * C);
-    layernorm_forward(version, b.ln2_out, b.resid1, d.ln2_w, d.ln2_b, ROWS, C, EPS);
-    linear_forward_cublas(cublas, b.ffn1_out, b.ln2_out, d.ffn1_w, ROWS, C, FFN);
+    attention_forward(version, b.ln1_out, b.q, b.k, b.v, B, T, NH, HS);
+    linear_forward_cublas(cublas, b.qkv, b.ln1_out, d.attn_proj_w, ROWS, C, C);
+    residual_forward(version, b.resid1, d.x, b.qkv, ROWS * C);
+    layernorm_forward(version, b.ln1_out, b.resid1, d.ln2_w, d.ln2_b, ROWS, C, EPS);
+    linear_forward_cublas(cublas, b.ffn1_out, b.ln1_out, d.ffn1_w, ROWS, C, FFN);
     gelu_forward(version, b.gelu_out, b.ffn1_out, ROWS * FFN);
-    linear_forward_cublas(cublas, b.ffn2_out, b.gelu_out, d.ffn2_w, ROWS, FFN, C);
-    residual_forward(version, b.resid2, b.resid1, b.ffn2_out, ROWS * C);
+    linear_forward_cublas(cublas, b.attn_proj_out, b.gelu_out, d.ffn2_w, ROWS, FFN, C);
+    residual_forward(version, b.ln1_out, b.resid1, b.attn_proj_out, ROWS * C);
 }
 
 // Copies the inputs to the device, times the GPU forward pass and copies
@@ -242,7 +238,7 @@ static void run_gpu(int version, const Params &h, float *out) {
     CUDA_CHECK(cudaEventElapsedTime(&ms, start, stop));
     printf("GPU (version %d): %.4f ms/forward pass (avg over %d)\n", version, ms / GPU_REPS, GPU_REPS);
 
-    CUDA_CHECK(cudaMemcpy(out, b.resid2, ROWS * C * sizeof(float), cudaMemcpyDeviceToHost));
+    CUDA_CHECK(cudaMemcpy(out, b.ln1_out, ROWS * C * sizeof(float), cudaMemcpyDeviceToHost));
 
     CUDA_CHECK(cudaEventDestroy(start));
     CUDA_CHECK(cudaEventDestroy(stop));
