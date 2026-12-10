@@ -115,6 +115,11 @@ struct GpuBuffers {
     float *ln1_out, *qkv, *q, *k, *v, *attn_out, *attn_proj_out;
     float *resid1, *ln2_out, *ffn1_out, *gelu_out, *ffn2_out, *resid2;
 };
+
+struct StreamAndEvents {
+    cudaStream_t main_stream, q_stream, k_stream, v_stream;
+    cudaEvent_t main_event, q_event, k_event, v_event;
+};
 }
 
 static GpuBuffers make_gpu_buffers() {
@@ -144,23 +149,51 @@ static void free_gpu_buffers(const GpuBuffers &b) {
     for (float *p: all) CUDA_CHECK(cudaFree(p));
 }
 
+static StreamAndEvents make_stream_and_events() {
+    StreamAndEvents sae{};
+    CUDA_CHECK(cudaStreamCreate(&sae.main_stream));
+    CUDA_CHECK(cudaStreamCreate(&sae.q_stream));
+    CUDA_CHECK(cudaStreamCreate(&sae.k_stream));
+    CUDA_CHECK(cudaStreamCreate(&sae.v_stream));
+
+    CUDA_CHECK(cudaEventCreate(&sae.main_event));
+    CUDA_CHECK(cudaEventCreate(&sae.q_event));
+    CUDA_CHECK(cudaEventCreate(&sae.k_event));
+    CUDA_CHECK(cudaEventCreate(&sae.v_event));
+
+    return sae;
+}
+
 // One forward pass on the GPU. Input and weights in `d` (device
 // pointers); result left in b.resid2. Does not end with a device
 // synchronization: callers must synchronize before reading the result.
-static void gpu_forward(int version, cublasHandle_t cublas, const Params &d, const GpuBuffers &b) {
+static void gpu_forward(int version, cublasHandle_t cublas, const Params &d, const GpuBuffers &b,
+    const StreamAndEvents &sae) {
     layernorm_forward(version, b.ln1_out, d.x, d.ln1_w, d.ln1_b, ROWS, C, EPS);
     linear_forward_cublas(cublas, b.qkv, b.ln1_out, d.qkv_w, ROWS, C, 3 * C);
+
+    CUDA_CHECK(cudaEventRecord(sae.main_event, sae.main_stream));
+    CUDA_CHECK(cudaStreamWaitEvent(sae.main_stream, sae.main_event));
 
     // b.qkv is [ROWS, 3*C] (Q, K, V concatenated per row); attention_forward
     // expects each of Q/K/V as its own contiguous [ROWS, C] buffer, so pull
     // the three C-wide column slices out with a strided 2D device-to-device
     // copy (src pitch 3*C floats/row, dst pitch C floats/row).
-    CUDA_CHECK(cudaMemcpy2D(b.q, C * sizeof(float), b.qkv + 0 * C, 3 * C * sizeof(float),
-                            C * sizeof(float), ROWS, cudaMemcpyDeviceToDevice));
-    CUDA_CHECK(cudaMemcpy2D(b.k, C * sizeof(float), b.qkv + 1 * C, 3 * C * sizeof(float),
-                            C * sizeof(float), ROWS, cudaMemcpyDeviceToDevice));
-    CUDA_CHECK(cudaMemcpy2D(b.v, C * sizeof(float), b.qkv + 2 * C, 3 * C * sizeof(float),
-                            C * sizeof(float), ROWS, cudaMemcpyDeviceToDevice));
+    CUDA_CHECK(cudaMemcpy2DAsync(b.q, C * sizeof(float), b.qkv + 0 * C, 3 * C * sizeof(float),
+                            C * sizeof(float), ROWS, cudaMemcpyDeviceToDevice, sae.q_stream));
+    CUDA_CHECK(cudaEventRecord(sae.q_event, sae.q_stream));
+
+    CUDA_CHECK(cudaMemcpy2DAsync(b.k, C * sizeof(float), b.qkv + 1 * C, 3 * C * sizeof(float),
+                            C * sizeof(float), ROWS, cudaMemcpyDeviceToDevice, sae.k_stream));
+    CUDA_CHECK(cudaEventRecord(sae.k_event, sae.k_stream));
+
+    CUDA_CHECK(cudaMemcpy2DAsync(b.v, C * sizeof(float), b.qkv + 2 * C, 3 * C * sizeof(float),
+                            C * sizeof(float), ROWS, cudaMemcpyDeviceToDevice, sae.v_stream));
+    CUDA_CHECK(cudaEventRecord(sae.v_event, sae.v_stream));
+
+    CUDA_CHECK(cudaStreamWaitEvent(sae.q_stream, sae.q_event));
+    CUDA_CHECK(cudaStreamWaitEvent(sae.k_stream, sae.k_event));
+    CUDA_CHECK(cudaStreamWaitEvent(sae.v_stream, sae.v_event));
 
     attention_forward(version, b.attn_out, b.q, b.k, b.v, B, T, NH, HS);
     linear_forward_cublas(cublas, b.attn_proj_out, b.attn_out, d.attn_proj_w, ROWS, C, C);
@@ -189,19 +222,20 @@ static void run_gpu(int version, const Params &h, float *out) {
         to_device(h.ffn2_w, C * FFN)
     };
     GpuBuffers b = make_gpu_buffers();
+    StreamAndEvents sae = make_stream_and_events();
 
     cublasHandle_t cublas;
     cublasCreate(&cublas);
 
     // Warm-up (untimed).
-    gpu_forward(version, cublas, d, b);
+    gpu_forward(version, cublas, d, b, sae);
     CUDA_CHECK(cudaDeviceSynchronize());
 
     cudaEvent_t start, stop;
     CUDA_CHECK(cudaEventCreate(&start));
     CUDA_CHECK(cudaEventCreate(&stop));
     CUDA_CHECK(cudaEventRecord(start));
-    for (int i = 0; i < GPU_REPS; i++) gpu_forward(version, cublas, d, b);
+    for (int i = 0; i < GPU_REPS; i++) gpu_forward(version, cublas, d, b, sae);
     CUDA_CHECK(cudaEventRecord(stop));
     CUDA_CHECK(cudaEventSynchronize(stop));
     float ms = 0;
