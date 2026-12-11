@@ -1,0 +1,42 @@
+==89406== NVPROF is profiling process 89406, command: ./bin/block_forward 1 gpu
+==89406== Warning: Profiling results might be incorrect with current version of nvcc compiler used to compile cuda app. Compile with nvcc compiler 9.0 or later version to get correct profiling results. Ignore this warning if code is already compiled with the recommended nvcc version
+GPU (version 1): 16.5825 ms/forward pass (avg over 10)
+[block_forward (end-to-end)] PASS  (max abs diff = 4.52995e-06 at index 14196, tol = 0.02)
+==89406== Profiling application: ./bin/block_forward 1 gpu
+==89406== Profiling result:
+            Type  Time(%)      Time     Calls       Avg       Min       Max  Name
+ GPU activities:   84.59%  154.37ms        11  14.034ms  13.825ms  14.261ms  attention_forward_kernel(float*, float const *, float const *, float const *, int, int, int, int)
+                    9.27%  16.909ms        44  384.30us  130.37us  654.00us  sgemm_128x128x8_NT_vec
+                    3.87%  7.0624ms        22  321.02us  319.13us  322.39us  layernorm_forward_kernel(float*, float const *, float const *, float const *, int, int, float)
+                    0.85%  1.5521ms        11  141.10us  140.19us  142.20us  gelu_forward_kernel(float*, float const *, int)
+                    0.61%  1.1171ms        33  33.850us  32.287us  35.327us  [CUDA memcpy DtoD]
+                    0.56%  1.0217ms        22  46.442us  45.183us  48.479us  residual_forward_kernel(float*, float const *, float const *, int)
+                    0.20%  364.41us         9  40.489us     960ns  89.309us  [CUDA memcpy HtoD]
+                    0.05%  88.414us         1  88.414us  88.414us  88.414us  [CUDA memcpy DtoH]
+      API calls:   51.58%  470.28ms        27  17.418ms  4.9580us  264.35ms  cudaFree
+                   27.91%  254.43ms        25  10.177ms  4.2730us  251.75ms  cudaMalloc
+                   18.04%  164.50ms         1  164.50ms  164.50ms  164.50ms  cudaEventSynchronize
+                    1.81%  16.468ms         5  3.2936ms  1.9440us  16.454ms  cudaDeviceSynchronize
+                    0.28%  2.5967ms        10  259.67us  6.4880us  1.2295ms  cudaMemcpy
+                    0.11%  1.0176ms         3  339.19us  303.26us  410.34us  cuDeviceTotalMem
+                    0.10%  883.17us       110  8.0280us  5.9850us  108.64us  cudaLaunchKernel
+                    0.08%  716.43us       297  2.4120us     245ns  109.34us  cuDeviceGetAttribute
+                    0.04%  330.43us        33  10.013us  8.1410us  33.672us  cudaMemcpy2DAsync
+                    0.02%  167.23us        46  3.6350us  2.9800us  13.547us  cudaEventRecord
+                    0.01%  136.48us         3  45.493us  27.345us  68.190us  cuDeviceGetName
+                    0.01%  60.857us        44  1.3830us  1.1190us  4.4920us  cudaStreamWaitEvent
+                    0.00%  36.983us       110     336ns     263ns     987ns  cudaGetLastError
+                    0.00%  35.262us         4  8.8150us  3.3450us  23.606us  cudaStreamCreate
+                    0.00%  20.654us        20  1.0320us     801ns  3.6520us  cudaEventDestroy
+                    0.00%  20.478us        18  1.1370us     860ns  3.6420us  cudaEventCreateWithFlags
+                    0.00%  12.612us         3  4.2040us     664ns  8.6760us  cudaGetDevice
+                    0.00%  12.502us         1  12.502us  12.502us  12.502us  cuDeviceGetPCIBusId
+                    0.00%  11.560us        12     963ns     565ns  3.5130us  cudaDeviceGetAttribute
+                    0.00%  10.133us         6  1.6880us  1.0110us  2.9110us  cudaEventCreate
+                    0.00%  8.2820us         2  4.1410us  3.9930us  4.2890us  cuInit
+                    0.00%  4.7390us         5     947ns     432ns  2.2990us  cuDeviceGetCount
+                    0.00%  4.3250us         1  4.3250us  4.3250us  4.3250us  cudaEventElapsedTime
+                    0.00%  2.8840us         4     721ns     285ns  1.3030us  cuDeviceGet
+                    0.00%  1.8840us         1  1.8840us  1.8840us  1.8840us  cudaGetSymbolAddress
+                    0.00%  1.5080us         3     502ns     488ns     516ns  cuDeviceGetUuid
+                    0.00%  1.4040us         2     702ns     662ns     742ns  cuDriverGetVersion
